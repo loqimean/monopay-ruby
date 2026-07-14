@@ -35,7 +35,7 @@ Gem::Specification.new do |spec|
   # Uncomment to register a new dependency of your gem
   # TODO: Use metal versions of gems where possible to avoid unnecessary extra
   spec.add_dependency "rest-client", "~> 2.1"
-  spec.add_dependency "base64", "~> 0.1.1"
+  spec.add_dependency "base64", ">= 0.1", "< 1.0"
   spec.add_dependency "json", "~> 2.5"
   # spec.add_dependency "openssl", "~> 2.1"
   spec.add_dependency "money", "~> 6.13"
