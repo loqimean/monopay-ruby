@@ -37,7 +37,10 @@ module MonopayRuby
       # @return [Boolean] true if valid, false if not valid
       def valid?
         return false if @webhook_data.nil?
-        return false if signature.nil?
+        if @request.headers["X-Sign"].to_s.strip.empty?
+          @error_messages << "Webhook aren't authorized. X-Sign header is missing."
+          return false
+        end
 
         key_service = MonopayRuby::Webhooks::PublicKey.fetch
         return true if key_service.key && verified?(key_service.key)

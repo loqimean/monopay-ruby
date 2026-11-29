@@ -11,12 +11,16 @@ module MonopayRuby
       PUBLIC_KEY_KEY = "key".freeze
       # Minimum seconds between forced refetches, so forged webhooks can't force a fetch each time
       REFRESH_INTERVAL = 60
+      # The fetch runs under the class mutex, so a slow endpoint would park every webhook thread
+      OPEN_TIMEOUT = 5
+      TIMEOUT = 10
 
       @mutex = Mutex.new
 
       class << self
         # Process-wide cached key service, shared by every Validator.
-        # A failed fetch is never cached.
+        # A failed fetch is never cached; a failed refresh keeps the old key and still waits
+        # REFRESH_INTERVAL before the next attempt.
         #
         # @param [Boolean] refresh refetch the key (Monobank may rotate it), at most once per REFRESH_INTERVAL
         # @return [MonopayRuby::Webhooks::PublicKey] service with +key+ on success, +error_messages+ on failure
@@ -24,23 +28,22 @@ module MonopayRuby
           @mutex.synchronize do
             return @cached if @cached && !(refresh && refresh_due?)
 
+            @attempted_at = Process.clock_gettime(Process::CLOCK_MONOTONIC)
             service = new
-            return service unless service.request_key
-
-            @fetched_at = Process.clock_gettime(Process::CLOCK_MONOTONIC)
-            @cached = service
+            @cached = service if service.request_key
+            service
           end
         end
 
         # Drop the cached key (for tests)
         def reset!
-          @mutex.synchronize { @cached = @fetched_at = nil }
+          @mutex.synchronize { @cached = @attempted_at = nil }
         end
 
         private
 
         def refresh_due?
-          Process.clock_gettime(Process::CLOCK_MONOTONIC) - @fetched_at >= REFRESH_INTERVAL
+          Process.clock_gettime(Process::CLOCK_MONOTONIC) - @attempted_at >= REFRESH_INTERVAL
         end
       end
 
@@ -52,23 +55,27 @@ module MonopayRuby
       #
       # @return [Boolean] true if key was successfully received, false otherwise
       def request_key
-        begin
-          response = RestClient.get(API_GET_KEY_URL, headers)
-          response_body = JSON.parse(response.body)
-          base64_key = JSON.parse(response.body)[PUBLIC_KEY_KEY]
+        response = RestClient::Request.execute(
+          method: :get, url: API_GET_KEY_URL, headers: headers, open_timeout: OPEN_TIMEOUT, timeout: TIMEOUT
+        )
+        @key = Base64.decode64(JSON.parse(response.body).fetch(PUBLIC_KEY_KEY))
 
-          @key = Base64.decode64(base64_key)
+        true
+      rescue StandardError => e
+        # TODO: Check how for example Stripe or Liqpay handle errors
+        error_messages << [e.message, error_details(e)].compact.join(", ")
 
-          true
-        rescue Exception => e
-          # TODO: Check how for example Stripe or Liqpay handle errors
-          response_body = JSON.parse(e.response.body)
-          error_message = [e.message, response_body].join(", ")
+        false
+      end
 
-          error_messages << error_message
+      private
 
-          false
-        end
+      # Parsed error body, if the error carries a response (timeouts and socket errors don't)
+      def error_details(error)
+        body = error.response&.body if error.respond_to?(:response)
+        body && JSON.parse(body)
+      rescue JSON::ParserError
+        body
       end
     end
   end

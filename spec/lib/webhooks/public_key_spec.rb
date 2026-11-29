@@ -6,11 +6,17 @@ RSpec.describe MonopayRuby::Webhooks::PublicKey do
   describe "#request_key" do
     context "when request is successful" do
       before do
-        allow(RestClient).to receive(:get).and_return(double(body: { "key" => response_example }.to_json))
+        allow(RestClient::Request).to receive(:execute).and_return(double(body: { "key" => response_example }.to_json))
       end
 
       it "returns true" do
         expect(subject.request_key).to be_truthy
+      end
+
+      it "sets timeouts" do
+        subject.request_key
+
+        expect(RestClient::Request).to have_received(:execute).with(hash_including(open_timeout: 5, timeout: 10))
       end
 
       it "sets key" do
@@ -32,7 +38,7 @@ RSpec.describe MonopayRuby::Webhooks::PublicKey do
         before do
           exception_instance.message = missing_x_token_client_message
 
-          allow(RestClient).to receive(:get).and_raise(exception_instance)
+          allow(RestClient::Request).to receive(:execute).and_raise(exception_instance)
         end
 
         it "returns false" do
@@ -57,7 +63,7 @@ RSpec.describe MonopayRuby::Webhooks::PublicKey do
         before do
           exception_instance.message = invalid_token_client_message
 
-          allow(RestClient).to receive(:get).and_raise(exception_instance)
+          allow(RestClient::Request).to receive(:execute).and_raise(exception_instance)
         end
 
         it "returns false" do
@@ -68,6 +74,20 @@ RSpec.describe MonopayRuby::Webhooks::PublicKey do
           subject.request_key
 
           expect(subject.error_messages).to include(invalid_token_error_message)
+        end
+      end
+
+      context "with a timeout" do
+        before { allow(RestClient::Request).to receive(:execute).and_raise(RestClient::Exceptions::OpenTimeout) }
+
+        it "returns false" do
+          expect(subject.request_key).to be_falsey
+        end
+
+        it "has error message" do
+          subject.request_key
+
+          expect(subject.error_messages).to include("Timed out connecting to server")
         end
       end
     end

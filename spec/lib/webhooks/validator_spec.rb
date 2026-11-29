@@ -92,24 +92,42 @@ RSpec.describe MonopayRuby::Webhooks::Validator do
       end
     end
 
+    context "without X-Sign header" do
+      let(:request) { double(raw_post: webhook_data, headers: {}) }
+      let(:validator_instance) { described_class.new(request) }
+
+      before { allow(RestClient::Request).to receive(:execute) }
+
+      it "returns false without fetching the key" do
+        expect(validator_instance.valid?).to eq(false)
+        expect(RestClient::Request).not_to have_received(:execute)
+      end
+
+      it "has error message" do
+        validator_instance.valid?
+
+        expect(validator_instance.error_messages).to include("Webhook aren't authorized. X-Sign header is missing.")
+      end
+    end
+
     context "with the public key cache" do
       let(:other_pub_key) { OpenSSL::PKey::EC.generate("prime256v1").public_to_pem }
       let(:key_response) { ->(pem) { double(body: { "key" => Base64.strict_encode64(pem) }.to_json) } }
       let(:forged_request) { double(raw_post: webhook_data, headers: { "X-Sign" => Base64.strict_encode64("forged") }) }
 
       context "when the key is fetched" do
-        before { allow(RestClient).to receive(:get).and_return(key_response.call(pub_key)) }
+        before { allow(RestClient::Request).to receive(:execute).and_return(key_response.call(pub_key)) }
 
         it "reuses it across validators" do
           2.times { expect(described_class.new(request).valid?).to eq(true) }
 
-          expect(RestClient).to have_received(:get).once
+          expect(RestClient::Request).to have_received(:execute).once
         end
       end
 
       context "when Monobank rotated the key" do
         before do
-          allow(RestClient).to receive(:get).and_return(key_response.call(other_pub_key), key_response.call(pub_key))
+          allow(RestClient::Request).to receive(:execute).and_return(key_response.call(other_pub_key), key_response.call(pub_key))
           described_class.new(request).valid?
           allow(Process).to receive(:clock_gettime).and_call_original
           allow(Process).to receive(:clock_gettime).with(Process::CLOCK_MONOTONIC)
@@ -118,17 +136,40 @@ RSpec.describe MonopayRuby::Webhooks::Validator do
 
         it "refetches the key and verifies again" do
           expect(described_class.new(request).valid?).to eq(true)
-          expect(RestClient).to have_received(:get).twice
+          expect(RestClient::Request).to have_received(:execute).twice
         end
       end
 
       context "with forged signatures" do
-        before { allow(RestClient).to receive(:get).and_return(key_response.call(pub_key)) }
+        before { allow(RestClient::Request).to receive(:execute).and_return(key_response.call(pub_key)) }
 
         it "doesn't refetch the key more than once per refresh interval" do
           3.times { expect(described_class.new(forged_request).valid?).to eq(false) }
 
-          expect(RestClient).to have_received(:get).once
+          expect(RestClient::Request).to have_received(:execute).once
+        end
+      end
+
+      context "when the refresh fails" do
+        before do
+          allow(RestClient::Request).to receive(:execute).and_return(key_response.call(pub_key))
+          described_class.new(request).valid?
+          allow(RestClient::Request).to receive(:execute).and_raise(RestClient::Exceptions::OpenTimeout)
+          allow(Process).to receive(:clock_gettime).and_call_original
+          allow(Process).to receive(:clock_gettime).with(Process::CLOCK_MONOTONIC)
+                                                   .and_return(Process.clock_gettime(Process::CLOCK_MONOTONIC) + 61)
+        end
+
+        it "waits the refresh interval before the next attempt" do
+          3.times { expect(described_class.new(forged_request).valid?).to eq(false) }
+
+          expect(RestClient::Request).to have_received(:execute).twice
+        end
+
+        it "keeps the old key" do
+          described_class.new(forged_request).valid?
+
+          expect(described_class.new(request).valid?).to eq(true)
         end
       end
 
@@ -136,13 +177,13 @@ RSpec.describe MonopayRuby::Webhooks::Validator do
         let(:exception_instance) { RestClient::ExceptionWithResponse.new(double(body: { "errorDescription" => "Unknown 'X-Token'" }.to_json)) }
 
         before do
-          allow(RestClient).to receive(:get).and_raise(exception_instance)
+          allow(RestClient::Request).to receive(:execute).and_raise(exception_instance)
         end
 
         it "doesn't cache the failure" do
           2.times { expect(described_class.new(request).valid?).to eq(false) }
 
-          expect(RestClient).to have_received(:get).twice
+          expect(RestClient::Request).to have_received(:execute).twice
         end
       end
     end

@@ -2,7 +2,9 @@
 - read the API token from `MONOPAY_API_TOKEN`, as the README documents; `MONOBANK_API_TOKEN` still works as a fallback
 - fix README examples to match the real `SimpleInvoice`, `AdvancedInvoice` and webhook signatures
 - cache the webhook public key process-wide instead of fetching it from Monobank on every `Validator#valid?`; on a failed verification refetch it at most once per 60 seconds (key rotation). `MonopayRuby::Webhooks::PublicKey.reset!` clears the cache
-- return false instead of raising when a webhook's `X-Sign` isn't a valid signature
+- return false instead of raising when a webhook's `X-Sign` is missing or isn't a valid signature
+- a failed key refresh keeps the cached key and waits 60 seconds before the next attempt
+- fetch the public key with a 5 s open / 10 s read timeout, and report timeouts and socket errors in `error_messages` instead of raising
 
 ## [1.1.0] - 2024-08-12
 - add ability make payments' requests more advanced by adding more params into `MonopayRuby::Invoices::AdvancedInvoice::create` method
