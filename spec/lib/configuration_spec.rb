@@ -2,9 +2,15 @@
 
 RSpec.describe MonopayRuby::Configuration do
   describe "#api_token" do
-    after do
-      subject.api_token = nil
-      ENV["MONOBANK_API_TOKEN"] = nil
+    around do |example|
+      saved = ENV.to_h.slice("MONOPAY_API_TOKEN", "MONOBANK_API_TOKEN")
+      ENV.delete("MONOPAY_API_TOKEN")
+      ENV.delete("MONOBANK_API_TOKEN")
+      example.run
+    ensure
+      ENV.delete("MONOPAY_API_TOKEN")
+      ENV.delete("MONOBANK_API_TOKEN")
+      ENV.update(saved)
     end
 
     it "returns api_token" do
@@ -17,10 +23,23 @@ RSpec.describe MonopayRuby::Configuration do
       expect(subject.api_token).to eq("test")
     end
 
-    it "is configurable via ENV variable" do
-      ENV["MONOBANK_API_TOKEN"] = "test"
+    it "is configurable via MONOPAY_API_TOKEN" do
+      ENV["MONOPAY_API_TOKEN"] = "test"
 
       expect(subject.api_token).to eq("test")
+    end
+
+    it "falls back to MONOBANK_API_TOKEN" do
+      ENV["MONOBANK_API_TOKEN"] = "legacy"
+
+      expect(subject.api_token).to eq("legacy")
+    end
+
+    it "prefers MONOPAY_API_TOKEN over MONOBANK_API_TOKEN" do
+      ENV["MONOPAY_API_TOKEN"] = "new"
+      ENV["MONOBANK_API_TOKEN"] = "legacy"
+
+      expect(subject.api_token).to eq("new")
     end
   end
 end

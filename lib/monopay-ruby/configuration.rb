@@ -2,6 +2,7 @@ class MonopayRuby::Configuration
   attr_accessor :api_token
 
   def initialize
-    @api_token = ENV["MONOBANK_API_TOKEN"] # note ability to use ENV variable in docs
+    # MONOBANK_API_TOKEN is the old name, kept so existing setups keep working
+    @api_token = ENV["MONOPAY_API_TOKEN"] || ENV["MONOBANK_API_TOKEN"]
   end
 end

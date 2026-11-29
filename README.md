@@ -16,7 +16,7 @@ bundle add "monopay-ruby"
 
 If bundler is not being used to manage dependencies, install the gem by executing:
 
-```ruby
+```bash
 gem install "monopay-ruby"
 ```
 
@@ -39,6 +39,8 @@ The second one - add to the environment variable:
 MONOPAY_API_TOKEN=your_api_token
 ```
 
+The old name `MONOBANK_API_TOKEN` still works. If both are set, `MONOPAY_API_TOKEN` wins.
+
 #### You can get the API token depending on the environment:
 
 Development: [https://api.monobank.ua/](https://api.monobank.ua/)
@@ -54,12 +56,14 @@ Just get the token and go to earn moneys! 🚀
 class PaymentsController < ApplicationController
   def create
     payment = MonopayRuby::Invoices::SimpleInvoice.new(
-      "https://example.com",
-      "https://example.com/payments/webhook"
+      redirect_url: "https://example.com",
+      webhook_url: "https://example.com/payments/webhook"
     )
 
-    if payment.create(amount: 100, destination: "Payment description",)
-      # your success code processing
+    # amount: BigDecimal is UAH (converted to kopiyky), Integer is already kopiyky
+    if payment.create(BigDecimal("100"), destination: "Payment description", reference: "order-42")
+      # payment.invoice_id - save it to match the webhook later
+      redirect_to payment.page_url, allow_other_host: true
     else
       # your error code processing
       # flash[:error] = payment.error_messages
@@ -79,8 +83,16 @@ class PaymentsController < ApplicationController
       webhook_url: "https://example.com/payments/webhook"
     )
 
-    if payment.create(amount, additional_params: {})
-      # your success code processing
+    additional_params = {
+      merchantPaymInfo: {
+        destination: "Payment description",
+        reference: "order-42"
+      }
+    }
+
+    # same amount rules as SimpleInvoice; additional_params keys must be symbols
+    if payment.create(BigDecimal("100"), additional_params: additional_params)
+      redirect_to payment.page_url, allow_other_host: true
     else
       # your error code processing
       # flash[:error] = payment.error_messages
@@ -103,9 +115,11 @@ class PaymentsController < ApplicationController
 
     if webhook_validator.valid?
       # your success code processing
+      head :ok
     else
       # your error code processing
-      # flash[:error] = webhook_validator.error_messages
+      # webhook_validator.error_messages
+      head :unprocessable_entity
     end
   end
 end

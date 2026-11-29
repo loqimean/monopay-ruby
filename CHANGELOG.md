@@ -1,3 +1,7 @@
+## [Unreleased]
+- read the API token from `MONOPAY_API_TOKEN`, as the README documents; `MONOBANK_API_TOKEN` still works as a fallback
+- fix README examples to match the real `SimpleInvoice`, `AdvancedInvoice` and webhook signatures
+
 ## [1.1.0] - 2024-08-12
 - add ability make payments' requests more advanced by adding more params into `MonopayRuby::Invoices::AdvancedInvoice::create` method
 - change private methods to protected
