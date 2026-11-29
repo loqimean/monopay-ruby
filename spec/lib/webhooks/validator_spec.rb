@@ -91,5 +91,60 @@ RSpec.describe MonopayRuby::Webhooks::Validator do
         end
       end
     end
+
+    context "with the public key cache" do
+      let(:other_pub_key) { OpenSSL::PKey::EC.generate("prime256v1").public_to_pem }
+      let(:key_response) { ->(pem) { double(body: { "key" => Base64.strict_encode64(pem) }.to_json) } }
+      let(:forged_request) { double(raw_post: webhook_data, headers: { "X-Sign" => Base64.strict_encode64("forged") }) }
+
+      context "when the key is fetched" do
+        before { allow(RestClient).to receive(:get).and_return(key_response.call(pub_key)) }
+
+        it "reuses it across validators" do
+          2.times { expect(described_class.new(request).valid?).to eq(true) }
+
+          expect(RestClient).to have_received(:get).once
+        end
+      end
+
+      context "when Monobank rotated the key" do
+        before do
+          allow(RestClient).to receive(:get).and_return(key_response.call(other_pub_key), key_response.call(pub_key))
+          described_class.new(request).valid?
+          allow(Process).to receive(:clock_gettime).and_call_original
+          allow(Process).to receive(:clock_gettime).with(Process::CLOCK_MONOTONIC)
+                                                   .and_return(Process.clock_gettime(Process::CLOCK_MONOTONIC) + 61)
+        end
+
+        it "refetches the key and verifies again" do
+          expect(described_class.new(request).valid?).to eq(true)
+          expect(RestClient).to have_received(:get).twice
+        end
+      end
+
+      context "with forged signatures" do
+        before { allow(RestClient).to receive(:get).and_return(key_response.call(pub_key)) }
+
+        it "doesn't refetch the key more than once per refresh interval" do
+          3.times { expect(described_class.new(forged_request).valid?).to eq(false) }
+
+          expect(RestClient).to have_received(:get).once
+        end
+      end
+
+      context "when the fetch fails" do
+        let(:exception_instance) { RestClient::ExceptionWithResponse.new(double(body: { "errorDescription" => "Unknown 'X-Token'" }.to_json)) }
+
+        before do
+          allow(RestClient).to receive(:get).and_raise(exception_instance)
+        end
+
+        it "doesn't cache the failure" do
+          2.times { expect(described_class.new(request).valid?).to eq(false) }
+
+          expect(RestClient).to have_received(:get).twice
+        end
+      end
+    end
   end
 end

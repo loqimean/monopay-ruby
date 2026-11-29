@@ -29,11 +29,6 @@ module MonopayRuby
       def initialize(request)
         @request = request
         @webhook_data = @request.raw_post
-        # @key = Rails.cache.fetch(:monobank_webhook_key) do
-        #   Monobank::Webhooks::KeyService.new.key
-        # end
-        @public_key_service = MonopayRuby::Webhooks::PublicKey.new
-
         @error_messages = []
       end
 
@@ -44,23 +39,39 @@ module MonopayRuby
         return false if @webhook_data.nil?
         return false if signature.nil?
 
-        if @public_key_service.request_key
-          @public_key ||= @public_key_service.key
+        key_service = MonopayRuby::Webhooks::PublicKey.fetch
+        return true if key_service.key && verified?(key_service.key)
 
-          openssl_ec = OpenSSL::PKey::EC.new(@public_key)
-          openssl_ec.check_key
+        # Verification failed with the cached key: Monobank may have rotated it, refetch once
+        if key_service.key
+          refreshed = MonopayRuby::Webhooks::PublicKey.fetch(refresh: true)
+          return true if !refreshed.equal?(key_service) && refreshed.key && verified?(refreshed.key)
 
-          return true if openssl_ec.verify(digest, signature, @webhook_data)
+          key_service = refreshed
+        end
 
+        if key_service.key
           @error_messages << "Webhook aren't authorized. Might be signature is invalid or webhook data is modified."
         else
-          @error_messages << @public_key_service.error_messages
+          @error_messages << key_service.error_messages
         end
 
         false
       end
 
       private
+
+      # @param [String] public_key PEM public key
+      # @return [Boolean] true if signature matches webhook data, false if it doesn't or is malformed
+      def verified?(public_key)
+        openssl_ec = OpenSSL::PKey::EC.new(public_key)
+        openssl_ec.check_key
+
+        openssl_ec.verify(digest, signature, @webhook_data)
+      rescue OpenSSL::PKey::PKeyError
+        # Malformed (e.g. forged junk) signature
+        false
+      end
 
       # Get signature from request headers
       #
